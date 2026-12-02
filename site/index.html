@@ -40,8 +40,7 @@
     <button id="link">Copy link</button>
   </div>
   <div id="info"></div>
-  <div class="hint">H or tap: toggle panel · F: fullscreen. Set OS display scaling and browser zoom to 100% if the
-  check below reports a non-integer scale.</div>
+  <div class="hint">H or tap: toggle panel · F: fullscreen. Best with OS display scaling and browser zoom at 100%.</div>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -197,6 +196,8 @@ addEventListener('keydown', e => {
   if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen?.();
 });
 fill();
+// Draw right away; the ResizeObserver then refines to exact device pixels
+resize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio));
 </script>
 </body>
 </html>
