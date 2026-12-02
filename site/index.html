@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Screen checkerboard</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; font: 14px system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; image-rendering: pixelated; }
+  #panel { position: fixed; top: 12px; left: 12px; background: rgba(255,255,255,.95); border: 1px solid #ccc;
+           border-radius: 8px; padding: 12px 14px; max-width: 340px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+  #panel.hidden { display: none; }
+  #panel h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0; align-items: center; }
+  input[type=number] { width: 90px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  button { padding: 4px 8px; }
+  #info { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre-wrap; color: #333; }
+  .hint { color: #777; font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>Screen checkerboard (1:1 device pixels)</h1>
+  <label>Mode
+    <select id="mode"><option value="board">Checkerboard</option><option value="ruler">Ruler (measure pitch)</option></select>
+  </label>
+  <label>Square size (device px) <input id="sq" type="number" min="1" step="1"></label>
+  <label>Columns (0 = fill) <input id="cols" type="number" min="0" step="1"></label>
+  <label>Rows (0 = fill) <input id="rows" type="number" min="0" step="1"></label>
+  <label>Ruler length (device px) <input id="rlen" type="number" min="10" step="10"></label>
+  <label>Measured ruler length (mm) <input id="rmm" type="number" min="0" step="0.01"></label>
+  <label>Pixel pitch (mm) <input id="pitch" type="number" min="0" step="0.00001"></label>
+  <div class="row">
+    <button id="fs">Fullscreen</button>
+    <button id="hide">Hide panel (H)</button>
+    <button id="png">Board bitmap (PNG)</button>
+    <button id="yml">fmac yml</button>
+    <button id="link">Copy link</button>
+  </div>
+  <div id="info"></div>
+  <div class="hint">H or tap: toggle panel · F: fullscreen. Set OS display scaling and browser zoom to 100% if the
+  check below reports a non-integer scale.</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('c'), ctx = canvas.getContext('2d');
+const q = new URLSearchParams(location.search);
+const state = {
+  mode: q.get('mode') || 'board',
+  sq: +q.get('sq') || 64,
+  cols: q.has('cols') ? +q.get('cols') : 0,
+  rows: q.has('rows') ? +q.get('rows') : 0,
+  rlen: +q.get('rlen') || 1000,
+  rmm: +q.get('rmm') || 0,
+  pitch: +q.get('pitch') || +(localStorage.getItem('pitch') || 0),
+};
+let devW = 0, devH = 0, board = null;
+
+function fill() {
+  for (const k of ['mode', 'sq', 'cols', 'rows', 'rlen', 'rmm', 'pitch']) $(k).value = state[k] || (k === 'mode' ? 'board' : '');
+}
+function read() {
+  state.mode = $('mode').value;
+  state.sq = Math.max(1, Math.round(+$('sq').value || 64));
+  state.cols = Math.max(0, Math.round(+$('cols').value || 0));
+  state.rows = Math.max(0, Math.round(+$('rows').value || 0));
+  state.rlen = Math.max(10, Math.round(+$('rlen').value || 1000));
+  const rmm = +$('rmm').value || 0;
+  if (rmm && rmm !== state.rmm) { state.pitch = rmm / state.rlen; }
+  else if (+$('pitch').value !== state.pitch) { state.pitch = +$('pitch').value || 0; }
+  state.rmm = rmm;
+  if (state.pitch) localStorage.setItem('pitch', state.pitch);
+  fill(); draw();
+}
+
+// Size the canvas backing store to exact device pixels
+function resize(w, h) {
+  devW = w; devH = h;
+  canvas.width = devW; canvas.height = devH;
+  draw();
+}
+const ro = new ResizeObserver(entries => {
+  const e = entries[0];
+  if (e.devicePixelContentBoxSize) {
+    resize(e.devicePixelContentBoxSize[0].inlineSize, e.devicePixelContentBoxSize[0].blockSize);
+  } else {
+    const r = e.contentRect;
+    resize(Math.round(r.width * devicePixelRatio), Math.round(r.height * devicePixelRatio));
+  }
+});
+try { ro.observe(canvas, { box: 'device-pixel-content-box' }); } catch { ro.observe(canvas); }
+
+function draw() {
+  if (!devW) return;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, devW, devH);
+  ctx.fillStyle = '#000';
+  if (state.mode === 'ruler') drawRuler(); else drawBoard();
+  info();
+}
+
+function drawBoard() {
+  const s = state.sq;
+  // fill: as many squares as fit, keeping a one-square white margin
+  const cols = state.cols || Math.max(2, Math.floor(devW / s) - 2);
+  const rows = state.rows || Math.max(2, Math.floor(devH / s) - 2);
+  const x0 = Math.floor((devW - cols * s) / 2), y0 = Math.floor((devH - rows * s) / 2);
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      if ((r + c) % 2 === 0) ctx.fillRect(x0 + c * s, y0 + r * s, s, s);
+  board = { cols, rows, x0, y0, s };
+}
+
+function drawRuler() {
+  const L = Math.min(state.rlen, devW - 40), y = Math.floor(devH / 2), x0 = Math.floor((devW - L) / 2);
+  ctx.fillRect(x0, y - 1, L, 2);
+  for (let i = 0; i <= L; i += 10) {
+    const h = i % 100 === 0 ? 40 : (i % 50 === 0 ? 25 : 12);
+    ctx.fillRect(x0 + Math.min(i, L - 1), y - h, 1, h);
+  }
+  ctx.fillRect(x0, y - 60, 1, 120); ctx.fillRect(x0 + L - 1, y - 60, 1, 120);
+  ctx.font = `${Math.round(16 * devicePixelRatio)}px system-ui`;
+  ctx.fillText(`${L} device px between the long end marks: measure this distance in mm`, x0, y + 90);
+  board = null;
+}
+
+function info() {
+  const dpr = devicePixelRatio;
+  const lines = [
+    `canvas   ${devW} x ${devH} device px`,
+    `screen   ${Math.round(screen.width * dpr)} x ${Math.round(screen.height * dpr)} device px`,
+    `devicePixelRatio ${dpr}${Number.isInteger(dpr) ? '' : '  (non-integer: OK, drawing is in device px)'}`,
+  ];
+  if (state.pitch) lines.push(`pitch    ${state.pitch.toFixed(5)} mm/px`);
+  if (board) {
+    lines.push(`board    ${board.cols} x ${board.rows} squares of ${board.s} px`);
+    if (state.pitch) lines.push(`square   ${(board.s * state.pitch).toFixed(4)} mm`,
+                                `board    ${(board.cols * board.s * state.pitch).toFixed(3)} x ${(board.rows * board.s * state.pitch).toFixed(3)} mm`);
+  }
+  $('info').textContent = lines.join('\n');
+}
+
+function link() {
+  const p = new URLSearchParams();
+  p.set('mode', state.mode); p.set('sq', state.sq);
+  if (state.cols) p.set('cols', state.cols);
+  if (state.rows) p.set('rows', state.rows);
+  if (state.pitch) p.set('pitch', state.pitch);
+  return location.origin + location.pathname + '?' + p;
+}
+
+function download(name, blob) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// One bitmap pixel per square, as fmac expects (nearest-neighbour lookup over the marker area)
+function bitmapPNG() {
+  if (!board) return alert('Switch to checkerboard mode first.');
+  const c = document.createElement('canvas'); c.width = board.cols; c.height = board.rows;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  for (let r = 0; r < board.rows; r++) for (let k = 0; k < board.cols; k++) if ((r + k) % 2 === 0) g.fillRect(k, r, 1, 1);
+  c.toBlob(b => download(`checkerboard_${board.cols}x${board.rows}.png`, b));
+}
+
+function fmacYml() {
+  if (!board) return alert('Switch to checkerboard mode first.');
+  if (!state.pitch) return alert('Set the pixel pitch first (ruler mode).');
+  const sqmm = board.s * state.pitch;
+  const txt = [
+    `# Screen checkerboard: ${board.cols} x ${board.rows} squares of ${board.s} device px, pitch ${state.pitch} mm`,
+    `# Origin at the first inner corner (OpenCV convention), unit mm`,
+    `marker_width: ${(board.cols * sqmm).toFixed(5)}`,
+    `marker_height: ${(board.rows * sqmm).toFixed(5)}`,
+    `marker_origin_x: ${sqmm.toFixed(5)}`,
+    `marker_origin_y: ${sqmm.toFixed(5)}`,
+    `board_width: ${board.cols - 1}`,
+    `board_height: ${board.rows - 1}`,
+    `square_size: ${sqmm.toFixed(5)}`,
+    `background_intensity: 1.0`,
+    `unit: mm`, ''].join('\n');
+  download('screen_target.yml', new Blob([txt], { type: 'text/yaml' }));
+}
+
+for (const k of ['mode', 'sq', 'cols', 'rows', 'rlen', 'rmm', 'pitch']) $(k).addEventListener('change', read);
+$('hide').onclick = e => { e.stopPropagation(); $('panel').classList.add('hidden'); };
+$('fs').onclick = () => document.documentElement.requestFullscreen?.();
+$('png').onclick = bitmapPNG;
+$('yml').onclick = fmacYml;
+$('link').onclick = () => navigator.clipboard?.writeText(link()).then(() => alert('Link copied'));
+canvas.addEventListener('click', () => $('panel').classList.toggle('hidden'));
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'h' || e.key === 'H') $('panel').classList.toggle('hidden');
+  if (e.key === 'f' || e.key === 'F') document.documentElement.requestFullscreen?.();
+});
+fill();
+</script>
+</body>
+</html>
