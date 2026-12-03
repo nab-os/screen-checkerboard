@@ -169,6 +169,8 @@ function fmacYml() {
   if (!state.pitch) return alert('Set the pixel pitch first (ruler mode).');
   const sqmm = board.s * state.pitch;
   const txt = [
+    `%YAML:1.0`,
+    `---`,
     `# Screen checkerboard: ${board.cols} x ${board.rows} squares of ${board.s} device px, pitch ${state.pitch} mm`,
     `# Origin at the first inner corner (OpenCV convention), unit mm`,
     `marker_width: ${(board.cols * sqmm).toFixed(5)}`,
